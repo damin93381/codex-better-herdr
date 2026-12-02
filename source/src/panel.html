@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Herdr 工作台</title>
+<style>
+:root{color-scheme:light dark;--shell:light-dark(#f1f3f0,#181f1e);--surface:light-dark(#fafbf8,#1c2523);--card:light-dark(#fff,#212c29);--ink:light-dark(#1b2722,#eaf0eb);--muted:light-dark(#56655c,#acbeb2);--line:light-dark(#d8e0d8,#384640);--accent:light-dark(#155c48,#95d6ba);--on:light-dark(#fff,#172e25);--tint:light-dark(#e4f0e8,#294238);--warn:light-dark(#754513,#ffd494);--warning:light-dark(#fff3dc,#3a3023);--danger:light-dark(#a52e2c,#ffb4a8);--shadow:0 10px 28px #0000000d;--radius:14px;--gap:12px;font:14px/1.52 system-ui,"PingFang SC","Microsoft YaHei",sans-serif;background:var(--shell);color:var(--ink)}
+:root[data-theme="light"]{color-scheme:light}:root[data-theme="dark"]{color-scheme:dark}
+*{box-sizing:border-box}[hidden]{display:none!important}body{margin:0}h1,h2,h3,p,pre{margin:0}button,select,input,textarea{font:inherit;color:inherit}button,select,summary{cursor:pointer}button:disabled,input:disabled,select:disabled,textarea:disabled{opacity:.55;cursor:default}button:focus-visible,summary:focus-visible,textarea:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+button{border:1px solid var(--line);border-radius:9px;background:var(--card);min-height:36px;padding:5px 10px}
+button:hover:not(:disabled){background:var(--tint)}
+button.primary{background:var(--accent);color:var(--on);border-color:var(--accent);font-weight:660;min-width:106px}
+button.primary:hover:not(:disabled){filter:brightness(.9)}
+button.quiet{background:transparent}
+button.danger{color:var(--danger)}
+#app{max-width:1180px;margin:auto;padding:14px;min-height:100dvh;display:flex;flex-direction:column;gap:var(--gap)}
+.top{display:flex;justify-content:space-between;gap:9px;align-items:center;padding:6px 3px}
+.brand{display:flex;gap:11px;align-items:center;min-width:0}
+.brand-mark{width:34px;height:34px;border-radius:11px;background:var(--accent);color:var(--on);display:grid;place-items:center;font-weight:750;font-size:17px;line-height:1;flex:none}
+h1{font-size:clamp(17px,3vw,23px);line-height:1.25;letter-spacing:-.025em}
+.linkage{display:flex;gap:7px;align-items:center;white-space:nowrap;font-size:12px;color:var(--muted)}
+.switch{appearance:none;width:39px;height:23px;border-radius:20px;border:1px solid var(--line);background:var(--card);margin:0;position:relative;cursor:pointer}
+.switch::after{content:"";width:15px;height:15px;position:absolute;top:3px;left:3px;border-radius:50%;background:var(--muted)}
+.switch:checked{background:var(--accent);border-color:var(--accent)}.switch:checked::after{left:19px;background:var(--on)}
+.workspace{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:8px 12px}
+.workspace summary{min-height:28px;align-content:center;color:var(--muted);font-size:12px}
+.workspace summary span{font-size:13px;color:var(--ink);margin-left:4px;overflow-wrap:anywhere}
+.workspace input{width:100%;margin-top:6px;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:8px;min-height:40px}
+.layout{display:grid;grid-template-columns:minmax(160px,218px) minmax(0,1fr);gap:var(--gap);flex:1}
+.rail,.chat{min-width:0;background:var(--surface);border:1px solid var(--line);border-radius:var(--radius)}
+.rail{padding:11px;align-self:start}
+.rail-top,.chat-header,.composer-actions,.activity-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.rail-top{margin-bottom:10px}
+h2{font-size:15px;font-weight:670;overflow-wrap:anywhere}
+.task-list{display:grid;gap:5px;max-height:60dvh;overflow:auto}
+.task{display:block;width:100%;text-align:left;padding:8px 9px;background:transparent;border:1px solid transparent}
+.task[aria-pressed="true"]{background:var(--tint);border-color:var(--line)}
+.task strong,.task small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.task small,.hint,.chat-sub,.status-text{font-size:12px;color:var(--muted)}
+.chat{min-height:460px;display:flex;flex-direction:column;box-shadow:var(--shadow)}
+.chat-header{padding:12px 14px;border-bottom:1px solid var(--line)}
+.chat-header>div{min-width:0}.chat-sub{overflow-wrap:anywhere}
+.status{white-space:nowrap;background:var(--tint);border-radius:999px;padding:3px 8px;color:var(--accent);font-size:12px}
+.status[data-state="failed"],.status[data-state="interrupted"]{color:var(--danger);background:var(--card)}
+.status[data-state="waiting"]{color:var(--warn);background:var(--warning)}
+.timeline{min-height:125px;max-height:62dvh;overflow:auto;padding:14px;display:grid;align-content:start;gap:13px;flex:1}
+.welcome{margin:auto 0;padding:24px 0;align-self:center}
+.welcome p{color:var(--muted);margin-top:6px}
+.turn{min-width:0;display:grid;gap:4px}
+.turn-label{font-size:11px;font-weight:650;color:var(--muted)}
+.turn-body{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.62}
+.turn[data-role="user"]{padding:9px 11px;background:var(--tint);border-radius:10px}
+.turn[data-role="agent"]{padding:3px 2px}
+.empty{font-size:12px;color:var(--muted);padding:4px}
+.approval{margin:0 13px 10px;border:1px solid var(--warn);background:var(--warning);border-radius:10px;padding:11px;display:grid;gap:7px}
+.approval h3,.activity-head summary{font-size:13px}
+.approval pre,.tool pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;max-height:170px;overflow:auto}
+.approval-buttons{display:flex;flex-wrap:wrap;gap:8px}
+.activity{margin:0 13px 8px;padding:6px 0;border-top:1px solid var(--line);font-size:12px}
+.activity>summary{color:var(--muted);padding:4px 0}
+.tool{padding:4px 0 4px 11px;border-left:1px solid var(--line);overflow-wrap:anywhere}
+.tool pre{background:var(--card);padding:5px;color:var(--muted)}
+.diff{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px}
+.diff pre{margin:3px 0}.diff strong{font-size:11px}
+.composer{border-top:1px solid var(--line);padding:11px 13px;display:grid;gap:7px}
+.composer textarea{background:var(--card);width:100%;min-height:83px;resize:vertical;padding:9px 10px;border:1px solid var(--line);border-radius:10px;line-height:1.45}
+.composer label{font-size:12px;color:var(--muted)}
+.composer select{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:5px 8px;min-height:35px}
+.composer-actions{flex-wrap:wrap}
+.notice{color:var(--danger);font-size:12px;overflow-wrap:anywhere}.notice:empty{display:none}
+@media (max-width:649px){#app{padding:9px}.layout{display:flex;flex-direction:column}.rail{align-self:stretch;padding:8px}.rail-top{margin-bottom:3px}.task-list{max-height:145px}.task{padding:5px 7px}.chat{min-height:430px}.timeline{min-height:112px;max-height:52dvh}.diff{grid-template-columns:1fr}.composer button,.rail button{min-height:40px}}
+</style>
+</head><body>
+<main id="app">
+  <header class="top">
+    <div class="brand"><span class="brand-mark" aria-hidden="true">H</span><h1>Herdr 工作台</h1></div>
+    <label class="linkage" for="enabled"><span id="switch-label">联动连接中</span><input class="switch" id="enabled" type="checkbox" role="switch" aria-label="Herdr 联动" disabled></label>
+  </header>
+  <details class="workspace"><summary>工作目录 <span id="workspace-label">正在读取…</span></summary><input id="workspace" aria-label="工作目录" placeholder="/Users/…/project" maxlength="1000"></details>
+  <div class="layout">
+    <aside class="rail" aria-label="任务导航">
+      <div class="rail-top"><h2>任务</h2><button id="new" class="quiet" type="button">＋ 新任务</button></div>
+      <div id="tasks" class="task-list"><p class="empty">正在连接…</p></div>
+    </aside>
+    <section class="chat" aria-labelledby="chat-title">
+      <header class="chat-header"><div><h2 id="chat-title">新任务</h2><p id="chat-sub" class="chat-sub"></p></div><span id="status" class="status" hidden></span></header>
+      <div class="timeline" id="timeline" aria-label="对话记录"><div class="welcome"><h2>正在连接本机 Herdr</h2></div></div>
+      <section class="approval" id="approval" aria-label="待审批" hidden></section>
+      <details class="activity" id="activity" hidden><summary id="activity-caption">工具活动</summary><div id="activity-items"></div></details>
+      <form id="composer" class="composer">
+        <label for="prompt" id="prompt-label">交给 Antigravity 的任务</label>
+        <textarea id="prompt" maxlength="24000" placeholder="描述目标、要处理的文件和期望结果…" disabled required></textarea>
+        <div class="composer-actions">
+          <select id="mode" aria-label="执行模式"><option value="default">标准执行</option><option value="plan">仅规划</option></select>
+          <button class="danger" id="stop" type="button" hidden>取消执行</button>
+          <button class="primary" id="submit" type="button" disabled>派发任务</button>
+        </div>
+        <p id="notice" class="notice" role="status"></p>
+      </form>
+    </section>
+  </div>
+</main>
+<!-- APP_BUNDLE -->
+</body></html>

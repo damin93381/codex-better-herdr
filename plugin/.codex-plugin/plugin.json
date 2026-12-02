@@ -1,0 +1,19 @@
+{
+  "name": "codex-better-herdr",
+  "version": "1.3.4",
+  "description": "在右侧 Herdr TUI 继续当前 Codex 聊天，与 Antigravity 共用工作目录，同一标签页默认全屏显示 Antigravity。",
+  "mcpServers": "./.mcp.json",
+  "requires_local_executor": true,
+  "interface": {
+    "displayName": "Codex Better Herdr",
+    "shortDescription": "在 Herdr 中继续当前聊天，同一标签页默认全屏显示 agy。",
+    "category": "Productivity",
+    "capabilities": [
+      "Read",
+      "Write"
+    ],
+    "defaultPrompt": [
+      "在 Herdr 中继续当前聊天。"
+    ]
+  }
+}
