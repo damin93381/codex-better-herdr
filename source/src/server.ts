@@ -8,11 +8,13 @@ import { promisify } from "node:util";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
+import { launcherScope } from "./launcher-scope.js";
 import { detailSchema, DispatchError, panelSchema, prompt, taskId, taskMode, taskSchema } from "./model.js";
 import type { Panel, TaskId, TaskMode } from "./model.js";
 import { dbPath, TaskStore, terminalName } from "./store.js";
 import { openChatResult, tuiOpenChat } from "./tui-chat.js";
 import { chatScope, tuiPublish, tuiReceive, tuiRequestId, tuiResultSchema, tuiScope, tuiSend, tuiStatus, tuiSummary } from "./tui-link.js";
+import { connectTerminal, exchangeTerminal, terminalExchangeInput, terminalExchangeResult } from "./terminal-relay.js";
 
 const execute = promisify(execFile);
 const hc = process.env["HERDR_DISPATCH_HC"] ?? join(homedir(), ".local", "bin", "hc");
@@ -20,11 +22,14 @@ const agy = process.env["HERDR_DISPATCH_AGY"] ?? "/opt/homebrew/bin/agy";
 const worker = fileURLToPath(new URL("./worker.mjs", import.meta.url));
 const panelHtml = new URL("./panel.html", import.meta.url);
 const panelUri = "ui://herdr-dispatch/workbench-v1.html";
+const launcherHtml = new URL("./launcher.html", import.meta.url);
+const launcherUri = "ui://herdr-dispatch/launcher-v2.html";
+const launcherResult = { cwd: z.string(), channel: z.uuid() };
 const mimeType = "text/html;profile=mcp-app";
 const store = new TaskStore(dbPath);
 const terminalsSchema = z.object({ terminals: z.array(z.object({ name: z.string().nullish(), state: z.string() })) });
 
-const server = new McpServer({ name: "codex-better-herdr", version: "1.3.4" }, {
+const server = new McpServer({ name: "codex-better-herdr", version: "1.3.14" }, {
   instructions: "用户要求在 Herdr 中继续当前聊天时，用本地 pwd -P 和 CODEX_THREAD_ID 取得 cwd、threadId，调用 herdr_tui_open_chat。用返回的 URL 在当前 Codex 聊天右侧打开 Herdr TUI；已有同一 URL 的右侧终端可复用。新建 agent 窗格默认向下分屏。Codex 与 agy 同一标签页时默认全屏显示 agy，按 Herdr 的缩放快捷键恢复上下分屏。会话可输入后，由用户在原生 Codex 窗格继续输入。用户交给 agy 的任务用 herdr_tui_send，需附范围明确的短摘要；同步摘要用 herdr_tui_publish，收取 agy 回执用 herdr_tui_receive。仅在用户明确要求后台 ACP 或图形工作台时使用旧入口。",
 });
 const readOnly = { readOnlyHint: true, openWorldHint: false } as const;
@@ -41,6 +46,67 @@ function requireEnabled(): void {
   if (!store.enabled()) throw new DispatchError("Herdr 联动已关闭。请先打开开关。");
 }
 
+server.registerResource("启动 Herdr", launcherUri, { mimeType }, async () => ({
+  contents: [{ uri: launcherUri, mimeType, text: await readFile(launcherHtml, "utf8") }],
+}));
+server.registerTool("herdr_sidebar_launch", {
+  title: "Herdr",
+  description: "从左侧重新打开上次启动的 Herdr 会话。",
+  inputSchema: {}, outputSchema: launcherResult,
+  annotations: { ...writesLocal, idempotentHint: true },
+  _meta: {
+    ui: { resourceUri: launcherUri, visibility: ["app"] },
+    "openai/ui": { entrypoints: [{ type: "global" }] },
+  },
+}, async (_args, extra) => {
+  try {
+    requireEnabled();
+    const threadId = store.launcherThread();
+    if (!threadId) throw new DispatchError("请先在要联动的本地 Codex 聊天右侧点一次「启动 Herdr」。");
+    const scope = await launcherScope({ threadId }, extra.signal);
+    const { url, cwd } = await tuiOpenChat(scope);
+    const channel = await connectTerminal(url, extra.signal);
+    return { content: [], structuredContent: { cwd, channel } };
+  } catch (error) {
+    return errorResult(error);
+  }
+});
+server.registerTool("herdr_quick_launch", {
+  title: "启动 Herdr",
+  description: "在当前本地 Codex 聊天右侧打开 Herdr 终端。",
+  inputSchema: {}, outputSchema: launcherResult,
+  annotations: { ...writesLocal, idempotentHint: true },
+  _meta: {
+    ui: { resourceUri: launcherUri, visibility: ["app"] },
+    "openai/ui": { entrypoints: [{ type: "thread" }] },
+  },
+}, async (_args, extra) => {
+  try {
+    requireEnabled();
+    const scope = await launcherScope(extra._meta, extra.signal);
+    const { url, threadId, cwd } = await tuiOpenChat(scope);
+    const channel = await connectTerminal(url, extra.signal);
+    store.rememberLauncherThread(threadId);
+    return { content: [], structuredContent: { cwd, channel } };
+  } catch (error) {
+    return errorResult(error);
+  }
+});
+
+server.registerTool("herdr_terminal_exchange", {
+  description: "在已经打开的 Herdr 面板和其本地终端之间交换数据。",
+  inputSchema: terminalExchangeInput, outputSchema: terminalExchangeResult.shape,
+  annotations: writesLocal,
+  _meta: { ui: { visibility: ["app"] } },
+}, ({ channel, frames }) => {
+  try {
+    requireEnabled();
+    return { content: [], structuredContent: exchangeTerminal(channel, frames) };
+  } catch (error) {
+    return errorResult(error);
+  }
+});
+
 server.registerTool("herdr_tui_open_chat", {
   title: "在 Herdr 中继续当前聊天",
   description: "用聊天 ID 和工作目录打开或复用原生 Codex CLI。与 agy 同一标签页时全屏显示 agy，并返回右侧 Herdr TUI 的 URL。",
@@ -50,6 +116,7 @@ server.registerTool("herdr_tui_open_chat", {
   try {
     requireEnabled();
     const opened = await tuiOpenChat(scope);
+    store.rememberLauncherThread(opened.threadId);
     const message = opened.visiblePaneId !== opened.paneId ? "已全屏显示 agy，Codex 窗格保留在同一标签页。"
       : opened.state === "opened" ? "已打开 Codex 窗格。" : "已聚焦现有 Codex 窗格。";
     return { structuredContent: opened, content: [{ type: "text", text: message + " 在当前 Codex 聊天右侧打开 " + opened.url }] };

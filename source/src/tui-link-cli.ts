@@ -12,9 +12,12 @@ async function main(): Promise<void> {
     throw new DispatchError("Herdr 联动已关闭。");
   }
   switch (command) {
-    case "open":
-      console.log(JSON.stringify(await tuiOpenChat(scope)));
+    case "open": {
+      const opened = await tuiOpenChat(scope);
+      new TaskStore(dbPath).rememberLauncherThread(opened.threadId);
+      console.log(JSON.stringify(opened));
       break;
+    }
     case "status":
       console.log(JSON.stringify(await tuiStatus(scope)));
       break;

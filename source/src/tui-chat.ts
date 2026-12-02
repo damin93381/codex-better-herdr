@@ -9,6 +9,7 @@ import { agentList, command, herdr, HerdrCommandError, resolveChatScope } from "
 import { terminalView } from "./terminal-view.js";
 
 const agentName = "codex-chat";
+const agyInputSettings = JSON.stringify({ useTerminalCursor: true });
 const paneSchema = z.object({ pane_id: z.string(), tab_id: z.string(), cwd: z.string().nullable(), focused: z.boolean() });
 const paneList = z.object({ result: z.object({ panes: z.array(paneSchema) }) });
 const workspaceCreated = z.object({ result: z.object({ root_pane: paneSchema }) });
@@ -50,34 +51,45 @@ async function ensureSession({ session, cwd }: Chat) {
   throw new DispatchError("Herdr 会话启动超时。请检查 Herdr 是否可用。");
 }
 
-async function codexEnvironment(): Promise<readonly string[]> {
-  const path = process.env["PATH"] ?? "/usr/bin:/bin";
-  const dirs = path.split(delimiter).filter(isAbsolute);
-  const candidates = [
-    ...dirs.map(directory => join(directory, "codex")),
-    "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
-    "/Applications/Codex.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
-  ];
+const shellPath = process.env["PATH"] ?? "/usr/bin:/bin";
+
+async function executableDirectory(name: string, fallback: readonly string[]): Promise<string | undefined> {
+  const directories = shellPath.split(delimiter).filter(isAbsolute);
+  const candidates = [...directories.map(directory => join(directory, name)), ...fallback];
   for (const candidate of candidates) {
     try {
       await access(candidate, constants.X_OK);
-      const codexHome = process.env["CODEX_HOME"];
-      return ["--env", `PATH=${dirname(candidate)}${delimiter}${path}`,
-        ...(codexHome ? ["--env", `CODEX_HOME=${codexHome}`] : [])];
+      return dirname(candidate);
     } catch (error) {
       if (!(error instanceof Error) || !("code" in error) || !["ENOENT", "EACCES", "ENOTDIR"].includes(String(error.code))) throw error;
     }
   }
-  throw new DispatchError("找不到 Codex CLI。请检查 Codex 桌面端或本机 CLI 安装。");
+  return undefined;
+}
+
+export async function codexExecutable(): Promise<string> {
+  const directory = await executableDirectory("codex", [
+    "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
+    "/Applications/Codex.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
+  ]);
+  if (!directory) throw new DispatchError("找不到 Codex CLI。请检查 Codex 桌面端或本机 CLI 安装。");
+  return join(directory, "codex");
+}
+
+async function codexEnvironment(): Promise<readonly string[]> {
+  const directory = dirname(await codexExecutable());
+  const codexHome = process.env["CODEX_HOME"];
+  return ["--env", `PATH=${directory}${delimiter}${shellPath}`,
+    ...(codexHome ? ["--env", `CODEX_HOME=${codexHome}`] : [])];
 }
 
 async function listAgents(session: string) {
   return agentList.parse(JSON.parse(await command(session, ["agent", "list"]))).result.agents;
 }
 
-async function startCodex({ session, cwd, threadId }: Chat, paneId: string): Promise<void> {
-  const args = ["agent", "start", agentName, "--kind", "codex", "--pane", paneId,
-    "--timeout", "18000", "--", "resume", "--no-daemon", "--cd", cwd, threadId];
+async function startAgent(session: string, paneId: string, kind: "agy" | "codex", name: string,
+  agentArgs: readonly string[]): Promise<void> {
+  const args = ["agent", "start", name, "--kind", kind, "--pane", paneId, "--timeout", "18000", "--", ...agentArgs];
   for (let attempt = 0; ; attempt++) {
     try {
       await command(session, args, 21000);
@@ -119,7 +131,18 @@ async function openChat(chat: Chat): Promise<OpenChat> {
   }
 
   const environment = await codexEnvironment();
-  const anchor = agyPanes.find(pane => pane.focused) ?? agyPanes[0] ?? matching.find(pane => pane.focused) ?? matching[0];
+  let agyPane = agyPanes.find(pane => pane.focused) ?? agyPanes[0];
+  if (!agyPane) {
+    const agyDirectory = await executableDirectory("agy", ["/opt/homebrew/bin/agy", "/usr/local/bin/agy"]);
+    if (agyDirectory) {
+      const output = await command(session, ["workspace", "create", "--cwd", cwd, "--label", "Codex + agy",
+        "--no-focus", "--env", `PATH=${agyDirectory}${delimiter}${shellPath}`]);
+      agyPane = workspaceCreated.parse(JSON.parse(output)).result.root_pane;
+      await startAgent(session, agyPane.pane_id, "agy", "agy-" + agyPane.pane_id.replace(":", "-"),
+        ["--settings=" + agyInputSettings]);
+    }
+  }
+  const anchor = agyPane ?? matching.find(pane => pane.focused) ?? matching[0];
   let createdPane: z.infer<typeof paneSchema>;
   if (anchor) {
     const output = await command(session, ["pane", "split", anchor.pane_id, "--direction", "down",
@@ -130,10 +153,10 @@ async function openChat(chat: Chat): Promise<OpenChat> {
     createdPane = workspaceCreated.parse(JSON.parse(output)).result.root_pane;
   }
 
-  await startCodex(chat, createdPane.pane_id);
+  await startAgent(session, createdPane.pane_id, "codex", agentName, ["resume", "--no-daemon", "--cd", cwd, threadId]);
   const started = (await listAgents(session)).find(agent => agent.pane_id === createdPane.pane_id && agent.agent === "codex");
   if (!started) throw new DispatchError("Codex CLI 没有打开该聊天。请检查同一 Herdr 会话中新建窗格的启动信息。");
-  return showChat(chat, started, true, agyPanes.find(pane => pane.tab_id === createdPane.tab_id)?.pane_id);
+  return showChat(chat, started, true, agyPane?.pane_id);
 }
 
 export async function tuiOpenChat(scope: Readonly<Pick<Chat, "cwd" | "threadId">>): Promise<OpenChat> {

@@ -5503,6 +5503,9 @@ class TaskStore {
         id INTEGER PRIMARY KEY CHECK (id = 1), enabled INTEGER NOT NULL CHECK (enabled IN (0,1))
       );
       INSERT OR IGNORE INTO settings VALUES (1, 1);
+      CREATE TABLE IF NOT EXISTS herdr_launcher (
+        id INTEGER PRIMARY KEY CHECK (id = 1), thread_id TEXT NOT NULL
+      );
       CREATE TABLE IF NOT EXISTS tasks (
         id TEXT PRIMARY KEY, title TEXT NOT NULL, cwd TEXT NOT NULL, conversation TEXT,
         status TEXT NOT NULL, output TEXT NOT NULL DEFAULT '', prompt TEXT,
@@ -5525,6 +5528,16 @@ class TaskStore {
   }
   setEnabled(enabled) {
     this.db.prepare("UPDATE settings SET enabled = ? WHERE id = 1").run(Number(enabled));
+  }
+  launcherThread() {
+    const row = this.db.prepare("SELECT thread_id FROM herdr_launcher WHERE id = 1").get();
+    return uuid2().safeParse(row?.["thread_id"]).data;
+  }
+  rememberLauncherThread(threadId) {
+    this.db.prepare(`
+      INSERT INTO herdr_launcher (id, thread_id) VALUES (1, ?)
+      ON CONFLICT (id) DO UPDATE SET thread_id = excluded.thread_id
+    `).run(threadId);
   }
   list() {
     return array(taskSchema).parse(this.db.prepare(`
@@ -5939,6 +5952,7 @@ async function tuiSend(scope, task, summary) {
 
 // src/terminal-view.ts
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdir as mkdir2, readFile as readFile2 } from "node:fs/promises";
 import { get } from "node:http";
 import { dirname as dirname2, join as join3 } from "node:path";
@@ -5947,9 +5961,10 @@ import { fileURLToPath } from "node:url";
 var host = fileURLToPath(new URL("./terminal-host.mjs", import.meta.url));
 var endpointSchema = object({
   cwd: string2(),
-  url: string2().regex(/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}\/tui\/[a-f0-9]{36}$/u)
+  url: string2().regex(/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}\/tui\/[a-f0-9]{36}$/u),
+  clientHash: string2()
 });
-async function activeEndpoint(file, cwd) {
+async function activeEndpoint(file, cwd, clientHash) {
   let saved;
   try {
     saved = await readFile2(file, "utf8");
@@ -5959,7 +5974,7 @@ async function activeEndpoint(file, cwd) {
     throw error;
   }
   const parsed = endpointSchema.safeParse(JSON.parse(saved));
-  if (!parsed.success || parsed.data.cwd !== cwd)
+  if (!parsed.success || parsed.data.cwd !== cwd || parsed.data.clientHash !== clientHash)
     return;
   const url = parsed.data.url;
   const ready = await new Promise((resolve) => {
@@ -5974,7 +5989,9 @@ async function terminalView({ session, cwd, threadId }) {
   const directory = join3(dirname2(dbPath), "tui-views");
   await mkdir2(directory, { recursive: true, mode: 448 });
   const endpoint = join3(directory, threadId + ".json");
-  const existing = await activeEndpoint(endpoint, cwd);
+  const bundle = await readFile2(new URL("./terminal.js", import.meta.url));
+  const clientHash = createHash("sha256").update(bundle).digest("hex");
+  const existing = await activeEndpoint(endpoint, cwd, clientHash);
   if (existing)
     return existing;
   const child = spawn(process.execPath, [host, session, herdr, cwd, endpoint], { cwd, detached: true, stdio: "ignore" });
@@ -5984,7 +6001,7 @@ async function terminalView({ session, cwd, threadId }) {
   });
   child.unref();
   for (let attempt = 0;attempt < 60; attempt++) {
-    const url = await activeEndpoint(endpoint, cwd);
+    const url = await activeEndpoint(endpoint, cwd, clientHash);
     if (url)
       return url;
     if (child.exitCode !== null)
@@ -5996,6 +6013,7 @@ async function terminalView({ session, cwd, threadId }) {
 
 // src/tui-chat.ts
 var agentName = "codex-chat";
+var agyInputSettings = JSON.stringify({ useTerminalCursor: true });
 var paneSchema = object({ pane_id: string2(), tab_id: string2(), cwd: string2().nullable(), focused: boolean2() });
 var paneList = object({ result: object({ panes: array(paneSchema) }) });
 var workspaceCreated = object({ result: object({ root_pane: paneSchema }) });
@@ -6039,51 +6057,44 @@ async function ensureSession({ session, cwd }) {
   }
   throw new DispatchError("Herdr 会话启动超时。请检查 Herdr 是否可用。");
 }
-async function codexEnvironment() {
-  const path = process.env["PATH"] ?? "/usr/bin:/bin";
-  const dirs = path.split(delimiter).filter(isAbsolute2);
-  const candidates = [
-    ...dirs.map((directory) => join4(directory, "codex")),
-    "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
-    "/Applications/Codex.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex"
-  ];
+var shellPath = process.env["PATH"] ?? "/usr/bin:/bin";
+async function executableDirectory(name, fallback) {
+  const directories = shellPath.split(delimiter).filter(isAbsolute2);
+  const candidates = [...directories.map((directory) => join4(directory, name)), ...fallback];
   for (const candidate of candidates) {
     try {
       await access(candidate, constants.X_OK);
-      const codexHome = process.env["CODEX_HOME"];
-      return [
-        "--env",
-        `PATH=${dirname3(candidate)}${delimiter}${path}`,
-        ...codexHome ? ["--env", `CODEX_HOME=${codexHome}`] : []
-      ];
+      return dirname3(candidate);
     } catch (error) {
       if (!(error instanceof Error) || !("code" in error) || !["ENOENT", "EACCES", "ENOTDIR"].includes(String(error.code)))
         throw error;
     }
   }
-  throw new DispatchError("找不到 Codex CLI。请检查 Codex 桌面端或本机 CLI 安装。");
+  return;
+}
+async function codexExecutable() {
+  const directory = await executableDirectory("codex", [
+    "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
+    "/Applications/Codex.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex"
+  ]);
+  if (!directory)
+    throw new DispatchError("找不到 Codex CLI。请检查 Codex 桌面端或本机 CLI 安装。");
+  return join4(directory, "codex");
+}
+async function codexEnvironment() {
+  const directory = dirname3(await codexExecutable());
+  const codexHome = process.env["CODEX_HOME"];
+  return [
+    "--env",
+    `PATH=${directory}${delimiter}${shellPath}`,
+    ...codexHome ? ["--env", `CODEX_HOME=${codexHome}`] : []
+  ];
 }
 async function listAgents(session) {
   return agentList.parse(JSON.parse(await command(session, ["agent", "list"]))).result.agents;
 }
-async function startCodex({ session, cwd, threadId }, paneId) {
-  const args = [
-    "agent",
-    "start",
-    agentName,
-    "--kind",
-    "codex",
-    "--pane",
-    paneId,
-    "--timeout",
-    "18000",
-    "--",
-    "resume",
-    "--no-daemon",
-    "--cd",
-    cwd,
-    threadId
-  ];
+async function startAgent(session, paneId, kind, name, agentArgs) {
+  const args = ["agent", "start", name, "--kind", kind, "--pane", paneId, "--timeout", "18000", "--", ...agentArgs];
   for (let attempt = 0;; attempt++) {
     try {
       await command(session, args, 21000);
@@ -6124,7 +6135,26 @@ async function openChat(chat) {
     return showChat(chat, existing, false, agyPanes.find((pane) => pane.tab_id === tab)?.pane_id);
   }
   const environment = await codexEnvironment();
-  const anchor = agyPanes.find((pane) => pane.focused) ?? agyPanes[0] ?? matching.find((pane) => pane.focused) ?? matching[0];
+  let agyPane = agyPanes.find((pane) => pane.focused) ?? agyPanes[0];
+  if (!agyPane) {
+    const agyDirectory = await executableDirectory("agy", ["/opt/homebrew/bin/agy", "/usr/local/bin/agy"]);
+    if (agyDirectory) {
+      const output = await command(session, [
+        "workspace",
+        "create",
+        "--cwd",
+        cwd,
+        "--label",
+        "Codex + agy",
+        "--no-focus",
+        "--env",
+        `PATH=${agyDirectory}${delimiter}${shellPath}`
+      ]);
+      agyPane = workspaceCreated.parse(JSON.parse(output)).result.root_pane;
+      await startAgent(session, agyPane.pane_id, "agy", "agy-" + agyPane.pane_id.replace(":", "-"), ["--settings=" + agyInputSettings]);
+    }
+  }
+  const anchor = agyPane ?? matching.find((pane) => pane.focused) ?? matching[0];
   let createdPane;
   if (anchor) {
     const output = await command(session, [
@@ -6145,11 +6175,11 @@ async function openChat(chat) {
     const output = await command(session, ["workspace", "create", "--cwd", cwd, "--label", "Codex", "--no-focus", ...environment]);
     createdPane = workspaceCreated.parse(JSON.parse(output)).result.root_pane;
   }
-  await startCodex(chat, createdPane.pane_id);
+  await startAgent(session, createdPane.pane_id, "codex", agentName, ["resume", "--no-daemon", "--cd", cwd, threadId]);
   const started = (await listAgents(session)).find((agent) => agent.pane_id === createdPane.pane_id && agent.agent === "codex");
   if (!started)
     throw new DispatchError("Codex CLI 没有打开该聊天。请检查同一 Herdr 会话中新建窗格的启动信息。");
-  return showChat(chat, started, true, agyPanes.find((pane) => pane.tab_id === createdPane.tab_id)?.pane_id);
+  return showChat(chat, started, true, agyPane?.pane_id);
 }
 async function tuiOpenChat(scope) {
   const chat = await resolveChatScope(scope);
@@ -6174,9 +6204,12 @@ async function main() {
     throw new DispatchError("Herdr 联动已关闭。");
   }
   switch (command) {
-    case "open":
-      console.log(JSON.stringify(await tuiOpenChat(scope)));
+    case "open": {
+      const opened = await tuiOpenChat(scope);
+      new TaskStore(dbPath).rememberLauncherThread(opened.threadId);
+      console.log(JSON.stringify(opened));
       break;
+    }
     case "status":
       console.log(JSON.stringify(await tuiStatus(scope)));
       break;

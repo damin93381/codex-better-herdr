@@ -22,6 +22,9 @@ export class TaskStore {
         id INTEGER PRIMARY KEY CHECK (id = 1), enabled INTEGER NOT NULL CHECK (enabled IN (0,1))
       );
       INSERT OR IGNORE INTO settings VALUES (1, 1);
+      CREATE TABLE IF NOT EXISTS herdr_launcher (
+        id INTEGER PRIMARY KEY CHECK (id = 1), thread_id TEXT NOT NULL
+      );
       CREATE TABLE IF NOT EXISTS tasks (
         id TEXT PRIMARY KEY, title TEXT NOT NULL, cwd TEXT NOT NULL, conversation TEXT,
         status TEXT NOT NULL, output TEXT NOT NULL DEFAULT '', prompt TEXT,
@@ -46,6 +49,18 @@ export class TaskStore {
 
   setEnabled(enabled: boolean): void {
     this.db.prepare("UPDATE settings SET enabled = ? WHERE id = 1").run(Number(enabled));
+  }
+
+  launcherThread(): string | undefined {
+    const row = this.db.prepare("SELECT thread_id FROM herdr_launcher WHERE id = 1").get();
+    return z.uuid().safeParse(row?.["thread_id"]).data;
+  }
+
+  rememberLauncherThread(threadId: string): void {
+    this.db.prepare(`
+      INSERT INTO herdr_launcher (id, thread_id) VALUES (1, ?)
+      ON CONFLICT (id) DO UPDATE SET thread_id = excluded.thread_id
+    `).run(threadId);
   }
 
   list(): Task[] {

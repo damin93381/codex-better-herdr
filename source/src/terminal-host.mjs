@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { readFile, rename, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -13,18 +13,15 @@ if (!session || !/^codex-[a-f0-9-]+$/u.test(session) || !herdr?.startsWith("/") 
 const directory = realpathSync(cwd);
 const { default: pty } = await import(new URL("./vendor/node-pty/lib/index.js", import.meta.url).href);
 const script = await readFile(new URL("./terminal.js", import.meta.url));
+const clientHash = createHash("sha256").update(script).digest("hex");
 const styles = await readFile(new URL("./xterm.css", import.meta.url));
+const layout = await readFile(new URL("./terminal-layout.css", import.meta.url), "utf8");
 const path = "/tui/" + randomBytes(18).toString("hex");
 const escapedDirectory = directory.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 const html = `<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Herdr TUI</title><link rel="stylesheet" href="${path}/xterm.css"><style>
-*{box-sizing:border-box}html,body{height:100%;margin:0}
-body{display:grid;grid-template-rows:auto minmax(0,1fr);background:#14171b;color:#eff3f6;font:13px/1.35 system-ui,sans-serif}
-header{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;gap:3px 12px;padding:9px 12px;border-bottom:1px solid #343b44}
-h1{font-size:14px;margin:0;font-weight:650}#status{color:#a7d8ba}#cwd{grid-column:1/-1;color:#b0bac5;overflow-wrap:anywhere}
-#terminal{padding:5px 8px 0;min-height:0;min-width:0;overflow:hidden}
-</style></head><body><header><h1>Herdr TUI</h1><span id="status" role="status">连接中</span><span id="cwd">${escapedDirectory}</span></header>
+<title>Herdr TUI</title><link rel="stylesheet" href="${path}/xterm.css"><style>${layout}</style></head><body><header><h1>Herdr TUI</h1><span id="status" role="status">连接中</span><span id="cwd">${escapedDirectory}</span>
+</header>
 <main id="terminal" aria-label="Herdr 终端"></main><script src="${path}/terminal.js"></script></body></html>`;
 
 function respond(res, type, body) {
@@ -52,7 +49,8 @@ server.on("upgrade", (request, socket, head) => {
 });
 wss.on("connection", ws => {
   const shellEnv = Object.fromEntries(
-    ["HOME", "LOGNAME", "USER", "PATH", "SHELL", "LANG", "LC_ALL", "TMPDIR", "SSH_AUTH_SOCK"]
+    ["HOME", "LOGNAME", "USER", "PATH", "SHELL", "LANG", "LC_ALL", "TMPDIR", "SSH_AUTH_SOCK",
+      "XDG_CONFIG_HOME", "HERDR_CONFIG_PATH"]
       .flatMap(name => env[name] === undefined ? [] : [[name, env[name]]]),
   );
   let terminal;
@@ -89,5 +87,5 @@ server.listen(0, "127.0.0.1");
 await once(server, "listening");
 const url = "http://127.0.0.1:" + server.address().port + path;
 const staged = endpoint + "." + process.pid + ".tmp";
-await writeFile(staged, JSON.stringify({ cwd: directory, url }), { mode: 0o600, flag: "wx" });
+await writeFile(staged, JSON.stringify({ cwd: directory, url, clientHash }), { mode: 0o600, flag: "wx" });
 await rename(staged, endpoint);
