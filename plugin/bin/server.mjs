@@ -25441,7 +25441,7 @@ async function launcherScope(metadata, signal) {
 
 // src/terminal-relay.ts
 import { randomUUID as randomUUID2 } from "node:crypto";
-import { once } from "node:events";
+import { EventEmitter, once } from "node:events";
 
 // node_modules/ws/wrapper.mjs
 var import_stream = __toESM(require_stream(), 1);
@@ -25454,21 +25454,33 @@ var import_websocket = __toESM(require_websocket(), 1);
 var import_websocket_server = __toESM(require_websocket_server(), 1);
 var wrapper_default = import_websocket.default;
 
+// src/terminal-protocol.ts
+var terminalProtocolVersion = 2;
+var terminalReadWaitMs = 150000;
+var terminalToolTimeoutMs = 180000;
+
 // src/terminal-relay.ts
 var loopbackTerminal = /^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}\/tui\/[a-f0-9]{36}$/u;
 var frame = discriminatedUnion("type", [
   object2({ type: literal("input"), data: string2() }),
   object2({ type: literal("resize"), cols: number2().int(), rows: number2().int() })
 ]);
-var terminalExchangeInput = { channel: uuid2(), frames: array(string2().max(64000)).max(32) };
+var terminalExchangeInput = {
+  channel: uuid2(),
+  operation: _enum(["read", "write", "close"]).optional(),
+  frames: array(string2().max(64000)).max(32).default([])
+};
 var terminalExchangeResult = object2({ output: string2(), connected: boolean2() });
 var channels = new Map;
+function closeTerminal(channel, link) {
+  channels.delete(channel);
+  clearTimeout(link.expiry);
+  link.socket.close();
+  link.activity.emit("change");
+}
 function expire(channel, link) {
   clearTimeout(link.expiry);
-  link.expiry = setTimeout(() => {
-    channels.delete(channel);
-    link.socket.close();
-  }, 45000);
+  link.expiry = setTimeout(() => closeTerminal(channel, link), terminalToolTimeoutMs);
   link.expiry.unref();
 }
 async function connectTerminal(url, signal) {
@@ -25477,14 +25489,16 @@ async function connectTerminal(url, signal) {
   const endpoint = new URL(url);
   const channel = randomUUID2();
   const socket = new wrapper_default(`ws://${endpoint.host}${endpoint.pathname}/pty`, { origin: endpoint.origin });
-  const link = { socket, output: "" };
+  const link = { socket, activity: new EventEmitter, output: "" };
   socket.on("error", () => socket.close());
+  socket.on("close", () => link.activity.emit("change"));
   socket.on("message", (data) => {
     const text = data.toString();
     if (link.output.length + text.length > 512000)
       socket.close();
     else
       link.output += text;
+    link.activity.emit("change");
   });
   try {
     await once(socket, "open", { signal: AbortSignal.any([signal, AbortSignal.timeout(4500)]) });
@@ -25496,24 +25510,38 @@ async function connectTerminal(url, signal) {
   expire(channel, link);
   return channel;
 }
-function exchangeTerminal(channel, frames) {
+async function exchangeTerminal({ channel, operation, frames }, signal) {
   const link = channels.get(channel);
   if (!link)
     return { output: "", connected: false };
-  const connected = link.socket.readyState === wrapper_default.OPEN;
-  if (connected) {
+  if (operation === "close") {
+    closeTerminal(channel, link);
+    return { output: "", connected: false };
+  }
+  const connected = () => link.socket.readyState === wrapper_default.OPEN;
+  if (connected()) {
+    expire(channel, link);
     const parsed = frames.map((item) => JSON.stringify(frame.parse(JSON.parse(item))));
     for (const item of parsed)
       link.socket.send(item);
-    expire(channel, link);
+  }
+  if (operation === "write")
+    return { output: "", connected: connected() };
+  if (operation === "read" && connected() && !link.output) {
+    const deadline = AbortSignal.timeout(terminalReadWaitMs);
+    try {
+      await once(link.activity, "change", { signal: AbortSignal.any([signal, deadline]) });
+    } catch (error) {
+      if (!deadline.aborted || signal.aborted)
+        throw error;
+    }
   }
   const output = link.output;
   link.output = "";
-  if (!connected) {
-    clearTimeout(link.expiry);
-    channels.delete(channel);
-  }
-  return { output, connected };
+  const stillConnected = connected();
+  if (!stillConnected)
+    closeTerminal(channel, link);
+  return { output, connected: stillConnected };
 }
 
 // src/server.ts
@@ -25525,11 +25553,11 @@ var panelHtml = new URL("./panel.html", import.meta.url);
 var panelUri = "ui://herdr-dispatch/workbench-v1.html";
 var launcherHtml = new URL("./launcher.html", import.meta.url);
 var launcherUri = "ui://herdr-dispatch/launcher-v2.html";
-var launcherResult = { cwd: string2(), channel: uuid2() };
+var launcherResult = { cwd: string2(), channel: uuid2(), terminalProtocolVersion: literal(terminalProtocolVersion) };
 var mimeType = "text/html;profile=mcp-app";
 var store = new TaskStore(dbPath);
 var terminalsSchema = object2({ terminals: array(object2({ name: string2().nullish(), state: string2() })) });
-var server = new McpServer({ name: "codex-better-herdr", version: "1.3.14" }, {
+var server = new McpServer({ name: "codex-better-herdr", version: "1.3.16" }, {
   instructions: "用户要求在 Herdr 中继续当前聊天时，用本地 pwd -P 和 CODEX_THREAD_ID 取得 cwd、threadId，调用 herdr_tui_open_chat。用返回的 URL 在当前 Codex 聊天右侧打开 Herdr TUI；已有同一 URL 的右侧终端可复用。新建 agent 窗格默认向下分屏。Codex 与 agy 同一标签页时默认全屏显示 agy，按 Herdr 的缩放快捷键恢复上下分屏。会话可输入后，由用户在原生 Codex 窗格继续输入。用户交给 agy 的任务用 herdr_tui_send，需附范围明确的短摘要；同步摘要用 herdr_tui_publish，收取 agy 回执用 herdr_tui_receive。仅在用户明确要求后台 ACP 或图形工作台时使用旧入口。"
 });
 var readOnly = { readOnlyHint: true, openWorldHint: false };
@@ -25565,7 +25593,7 @@ server.registerTool("herdr_sidebar_launch", {
     const scope = await launcherScope({ threadId }, extra.signal);
     const { url, cwd } = await tuiOpenChat(scope);
     const channel = await connectTerminal(url, extra.signal);
-    return { content: [], structuredContent: { cwd, channel } };
+    return { content: [], structuredContent: { cwd, channel, terminalProtocolVersion } };
   } catch (error) {
     return errorResult(error);
   }
@@ -25587,7 +25615,7 @@ server.registerTool("herdr_quick_launch", {
     const { url, threadId, cwd } = await tuiOpenChat(scope);
     const channel = await connectTerminal(url, extra.signal);
     store.rememberLauncherThread(threadId);
-    return { content: [], structuredContent: { cwd, channel } };
+    return { content: [], structuredContent: { cwd, channel, terminalProtocolVersion } };
   } catch (error) {
     return errorResult(error);
   }
@@ -25598,10 +25626,14 @@ server.registerTool("herdr_terminal_exchange", {
   outputSchema: terminalExchangeResult.shape,
   annotations: writesLocal,
   _meta: { ui: { visibility: ["app"] } }
-}, ({ channel, frames }) => {
+}, async ({ channel, operation, frames }, extra) => {
   try {
-    requireEnabled();
-    return { content: [], structuredContent: exchangeTerminal(channel, frames) };
+    if (operation !== "close")
+      requireEnabled();
+    const result = await exchangeTerminal({ channel, operation, frames }, extra.signal);
+    if (operation !== "close")
+      requireEnabled();
+    return { content: [], structuredContent: result };
   } catch (error) {
     return errorResult(error);
   }
