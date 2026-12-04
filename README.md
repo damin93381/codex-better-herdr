@@ -1,6 +1,6 @@
 # codex-better-herdr
 
-Codex Better Herdr 是面向 macOS 的 Codex 插件。它在聊天右侧显示 Herdr TUI，让 Codex 和 Antigravity CLI（`agy`）在同一个工作目录协作。
+Codex Better Herdr 是面向 macOS 的多 Agent 联用插件。它在 Codex 聊天右侧打开 Herdr TUI，让 Codex 与 Claude Code、Gemini CLI、OpenCode 等终端 Agent 在同一个工作目录协作。新建会话时，插件默认启动并显示已安装的 Antigravity CLI（`agy`）。
 
 ## 安装和升级
 
@@ -38,8 +38,9 @@ flowchart LR
 | --- | --- |
 | 收起或展开 Codex 右侧面板 | 保留 Herdr 标签页，在分屏模式下按 `⌘⌥B`。 |
 | 在 agy 全屏与上下分屏间切换 | 在 Herdr 终端按 `Ctrl+b`，再按 `z`。 |
+| 使用其他 Agent | 在同一个 Herdr 工作区另开窗格，运行已安装的 Agent CLI。 |
 | 让 Codex 派任务给 agy | 在 Codex 聊天中说「把这个任务交给右侧 agy」。派发时可以附上任务摘要。 |
-| 收取任务回执 | 在 Codex 聊天中说「收取 Herdr 反馈」。可以附上请求编号。 |
+| 收取 agy 任务回执 | 在 Codex 聊天中说「收取 Herdr 反馈」。可以附上请求编号。 |
 
 ## 常见问题
 
