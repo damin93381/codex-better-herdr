@@ -30,7 +30,7 @@ const mimeType = "text/html;profile=mcp-app";
 const store = new TaskStore(dbPath);
 const terminalsSchema = z.object({ terminals: z.array(z.object({ name: z.string().nullish(), state: z.string() })) });
 
-const server = new McpServer({ name: "codex-better-herdr", version: "1.3.16" }, {
+const server = new McpServer({ name: "codex-better-herdr", version: "1.3.17" }, {
   instructions: "用户要求在 Herdr 中继续当前聊天时，用本地 pwd -P 和 CODEX_THREAD_ID 取得 cwd、threadId，调用 herdr_tui_open_chat。用返回的 URL 在当前 Codex 聊天右侧打开 Herdr TUI；已有同一 URL 的右侧终端可复用。新建 agent 窗格默认向下分屏。Codex 与 agy 同一标签页时默认全屏显示 agy，按 Herdr 的缩放快捷键恢复上下分屏。会话可输入后，由用户在原生 Codex 窗格继续输入。用户交给 agy 的任务用 herdr_tui_send，需附范围明确的短摘要；同步摘要用 herdr_tui_publish，收取 agy 回执用 herdr_tui_receive。仅在用户明确要求后台 ACP 或图形工作台时使用旧入口。",
 });
 const readOnly = { readOnlyHint: true, openWorldHint: false } as const;

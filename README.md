@@ -42,6 +42,20 @@ flowchart LR
 | 让 Codex 派任务给 agy | 在 Codex 聊天中说「把这个任务交给右侧 agy」。派发时可以附上任务摘要。 |
 | 收取 agy 任务回执 | 在 Codex 聊天中说「收取 Herdr 反馈」。可以附上请求编号。 |
 
+### 使用配套协作技能
+
+安装插件后，在 Codex 聊天中输入 `$codex-better-herdr:herdr-agent-collaboration`，并写明要派发的任务或讨论议题。随包附带的 [Herdr Agent 协作](plugin/skills/herdr-agent-collaboration/SKILL.md) 会指导双方核对窗格、约定回执和交替提问。
+
+如果也想在 agy 里主动调用这份技能，从仓库根目录执行以下两条命令。已有同名技能时，复制命令会保留现有文件。
+
+```bash
+skill_dir="$HOME/.gemini/config/skills/herdr-agent-collaboration"
+mkdir -p "$skill_dir"
+cp -n plugin/skills/herdr-agent-collaboration/SKILL.md "$skill_dir/SKILL.md"
+```
+
+在已打开的 agy 窗格里先执行 `/skills reload`，再用 `/herdr-agent-collaboration` 调用。 [Antigravity 技能文档](https://antigravity.google/docs/skills/)
+
 ## 常见问题
 
 - 升级后若提示 **未能显示启动 Herdr**，完全退出并重开 Codex，再打开 Herdr。

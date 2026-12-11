@@ -1,7 +1,8 @@
 {
   "name": "codex-better-herdr",
-  "version": "1.3.16",
+  "version": "1.3.17",
   "description": "通过 Codex 右侧的 Herdr TUI 联用多个终端 Agent，共用当前聊天的工作目录。新建会话默认启动并显示已安装的 Antigravity CLI（agy）。",
+  "skills": "./skills",
   "mcpServers": "./.mcp.json",
   "requires_local_executor": true,
   "interface": {
